@@ -216,6 +216,26 @@ export function validateConfig(raw) {
 }
 
 
+/**
+ * Validates extra audited states ({ name, path, steps, ... }) with the rules of config scenarios.
+ * Names must also be unique, because a finding points at its state by name.
+ * @returns {string[]} one message per problem; [] when valid
+ */
+export function validateStates(states) {
+  if (!Array.isArray(states)) return ['states must be an array'];
+  const errors = [];
+  const names = new Set();
+  states.forEach((state, index) => {
+    const prefix = `states[${index}]`;
+    validateScenario(state, prefix, errors);
+    if (typeof state?.name !== 'string') return;
+    const name = state.name.trim();
+    if (name && names.has(name)) errors.push(`${prefix}.name must be unique: ${name}`);
+    names.add(name);
+  });
+  return errors;
+}
+
 function validateAdapterConfig(adapter, index, errors) {
   const prefix = `adapters[${index}]`;
   const common = ['type', 'id', 'required'];
@@ -353,7 +373,7 @@ function validateStep(step, prefix, errors) {
     errors.push(`${prefix} must be a function or object`);
     return;
   }
-  const actions = ['click', 'fill', 'press', 'check', 'uncheck', 'selectOption', 'waitFor', 'expectVisible', 'waitForURL', 'waitForTimeout', 'setViewport'];
+  const actions = ['click', 'fill', 'press', 'check', 'uncheck', 'selectOption', 'waitFor', 'expectVisible', 'waitForURL', 'waitForTimeout', 'setViewport', 'openDetails'];
   if (!actions.includes(step.action)) {
     errors.push(`${prefix}.action must be one of: ${actions.join(', ')}`);
     return;
@@ -369,12 +389,14 @@ function validateStep(step, prefix, errors) {
     expectVisible: ['action', 'selector', 'options'],
     waitForURL: ['action', 'url', 'options'],
     waitForTimeout: ['action', 'milliseconds'],
-    setViewport: ['action', 'width', 'height']
+    setViewport: ['action', 'width', 'height'],
+    openDetails: ['action', 'selector', 'options']
   };
   rejectUnknownKeys(step, allowedByAction[step.action], prefix, errors);
   if (['click', 'fill', 'press', 'check', 'uncheck', 'selectOption', 'waitFor', 'expectVisible'].includes(step.action)) {
     requireNonEmptyString(step.selector, `${prefix}.selector`, errors);
   }
+  if (step.action === 'openDetails' && step.selector !== undefined) requireNonEmptyString(step.selector, `${prefix}.selector`, errors);
   if (step.action === 'press') requireNonEmptyString(step.key, `${prefix}.key`, errors);
   if (step.action === 'waitForURL' && !(typeof step.url === 'string' || step.url instanceof RegExp)) {
     errors.push(`${prefix}.url must be a string or RegExp`);

@@ -130,11 +130,13 @@ export function classifyContrast(histogram, foreground, need, options = {}) {
   let failing = 0;
   let worst = null;
   let best = null;
+  let lowestPassing = Infinity;
   for (const [key, count] of histogram.colors) {
     const background = unpack(key, histogram.shift ?? 0);
     const text = composite(foreground, background);
     const ratio = contrastRatio(text, background);
     if (ratio < need) failing += count;
+    else if (ratio < lowestPassing) lowestPassing = ratio;
     if (!worst || ratio < worst.ratio) worst = { ratio, background, foreground: text };
     if (!best || ratio > best.ratio) best = { ratio, background, foreground: text };
   }
@@ -146,7 +148,10 @@ export function classifyContrast(histogram, foreground, need, options = {}) {
     worst: describe(worst),
     best: describe(best)
   };
-  if (share <= passShare) return { outcome: 'passed', ...base };
+  if (share <= passShare) {
+    // `worst` may be a stray pixel inside the tolerance (an icon, a border); `ratio` is the lowest one the verdict rests on.
+    return { outcome: 'passed', ...base, ratio: Number((Number.isFinite(lowestPassing) ? lowestPassing : worst.ratio).toFixed(2)) };
+  }
   if (share >= failShare) {
     return { outcome: 'failed', confidence: share >= 0.98 ? 'high' : 'medium', ...base };
   }
@@ -237,7 +242,7 @@ export function suggestForegroundForSurface(histogram, foreground, need, options
       const color = [0, 1, 2].map((index) => foreground[index] + (target[index] - foreground[index]) * mix);
       const decision = classifyContrast(histogram, [color[0], color[1], color[2], 1], need, { passShare });
       if (decision.outcome === 'passed') {
-        attempts.push({ color, distance: step, ratio: decision.worst.ratio });
+        attempts.push({ color, distance: step, ratio: decision.ratio });
         break;
       }
     }

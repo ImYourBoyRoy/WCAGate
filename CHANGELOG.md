@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.5.0 — 2026-12-25
+
+### Added
+
+- **States: audit pages after interaction.** `--states <file.json>` (an array or `{ "states": [...] }`) appends scenarios with `steps` after the selected routes, so form results, errors, dialogs, and tool output are checked, not only the blank page. API: `applyRunOverrides(config, { states })` and `validateStates(states)` (error strings, `[]` when valid). MCP `run` takes `states` too. See `docs/STATES.md`.
+- **`openDetails` step** opens every `<details>` (or those matching `selector`), nested and exclusive (`name`) ones included. It fails when a selector matches no `<details>` or the page closes them again.
+- **`--concurrency <n>`**, also a `concurrency` overlay and MCP argument.
+
+### Changed
+
+- `--routes` / `--sitemap` keep configured scenarios that have `steps` or `setup` and whose path is a selected route. They used to be dropped silently.
+- A failing step is named in the error (`step 2 (click #go): ...`).
+- **Faster:** settle no longer waits for scroll-driven animations, which never finish and used up its whole 4 s budget on every page that has one. Pixel probes capture over CDP on Chromium while nothing animates (about half the time per capture, identical pixels); other cases still use `page.screenshot()`.
+- **Default concurrency is `min(6, CPUs - 1)`** (was 4). On a 27-route site findings were identical at 4 and 6, and peak browser memory rose from about 0.85 GB to 1.05 GB. Pass `--concurrency 4` or lower when memory is short. Together, on a busy 8-core machine, that site went from 141-144 s to 74-77 s while checking 1,187 controls for focus instead of 358.
+
+### Fixed
+
+- **The focus probe stopped early.** It ended at the first repeated selector and name, and returned focus by selector, which could send the walk back to an earlier element: on a real home page it checked 10 of 58 controls. Elements are now tracked by identity, date and time inputs and iframes no longer end the walk, and it starts at the top of the page even when steps left focus in a field. A visually hidden checkbox or radio is measured at its label, where custom switches draw the indicator, instead of being reported as off-screen. Expect findings on controls that were never reached before. `focus.truncated` in the scenario metadata says when `maxTabs` cut the walk short.
+- **Resolved contrast passes recorded a misleading ratio.** `contrast.resolvedPasses[].ratio` was the worst single pixel in the sample, even one inside the 2% tolerance: a `<select>` with near-black text on white (18.8:1) was listed as a pass at 1.02:1 because its drop-down arrow was sampled. The verdicts were right. The ratio is now the lowest one the pass rests on, with `toleratedShare` when some pixels were set aside, and form controls are sampled where their text is painted (content box), without borders and icons in the padding. Suggested text colors report their ratio the same way.
+- **`scroll-behavior: smooth` broke two checks.** The settle scroll pass was still travelling when the audit started (text in scroll-linked fades could be measured half transparent), and the reflow probe read the position before the page had moved, so it missed horizontal scrolling. Both now scroll instantly.
+- An unknown option or a missing option value printed a stack trace and exited 1 (the code for blocking findings). It is now a one-line error with exit 2.
+- Duplicate-title findings compare pages, not scenario names, so several states of one page are never reported as duplicates.
+
+### Dependencies
+
+- Development and test peers: `@axe-core/playwright` 4.14.1, `playwright` 1.66.1, `svelte` 5.63.0. Peer ranges are unchanged.
+
 ## 2.4.2 — 2026-11-17
 
 ### Fixed (Windows: verified on a real Windows Server 2025 guest)

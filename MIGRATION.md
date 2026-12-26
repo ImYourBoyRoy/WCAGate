@@ -1,5 +1,15 @@
 # Migration
 
+## 2.4 → 2.5
+
+Additive, but the focus probe now reaches every control:
+
+- **More focus findings are possible.** The probe used to stop at the first element whose selector and name repeated, and could be sent back to an earlier element. On real pages it checked 10 of 58 controls. It now walks all Tab stops up to `maxTabs` (80), so a page that passed can report missing focus indicators it always had.
+- **`--routes` / `--sitemap` keep scripted scenarios** (with `steps` or `setup`) on the selected routes. They used to be dropped.
+- **Reflow is measured on sites with `scroll-behavior: smooth`.** Horizontal overflow that was missed there is now reported.
+- Up to 6 scenarios run at once (was 4); `concurrency` / `--concurrency` sets it.
+- Two scenarios of one page no longer count as duplicate titles.
+
 ## 2.3.1 → 2.4.0
 
 Additive, but two defaults change what a run reports:

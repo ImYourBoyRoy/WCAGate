@@ -12,11 +12,15 @@
  *   - cantTell:         something changed but weakly, or the region could not be captured
  *   - failed (2.4.11):  a fixed or sticky element covers every sample point of the focused element
  *
+ * The walk starts at the top of the page (steps may have left focus in the last field they touched; an open dialog keeps
+ * it) and ends when focus leaves the page or returns to an element already visited. Elements are tracked by identity:
+ * selectors are for reports only and need not be unique.
+ *
  * Transitions and animations are disabled for the probe so a fading outline is measured at its final state.
  */
 
-import { decodePng } from '../core/png.mjs';
 import { contrastRatio } from '../core/contrast.mjs';
+import { createCapturer } from './capture.mjs';
 
 const PAD = 6;
 const MAX_CLIP_WIDTH = 700;
@@ -54,26 +58,38 @@ export function compareFocusCaptures(before, after, width, height) {
 export async function runFocusIndicatorProbe(page, options, adapterName, scenarioName) {
   const maxTabs = options.maxTabs ?? 80;
   const findings = [];
-  const seen = new Set();
   const summary = { tabbed: 0, visible: 0, failed: 0, unresolved: 0 };
 
   await page.evaluate(() => {
     const sheet = new CSSStyleSheet();
-    sheet.replaceSync('*, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }');
+    sheet.replaceSync('*, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; caret-color: transparent !important; }');
     window.__wcagateFocusSheet = sheet;
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    window.__wcagateFocusSeen = new Set();
+
+    const active = document.activeElement;
+    if (active?.closest('dialog[open], [role="dialog"], [role="alertdialog"]')) return;
+    // Focusing body moves the browser's tab starting point back to the top, also after a click on plain content.
+    const tabindex = document.body.getAttribute('tabindex');
+    document.body.setAttribute('tabindex', '-1');
+    document.body.focus({ preventScroll: true });
+    document.body.blur();
+    if (tabindex === null) document.body.removeAttribute('tabindex');
+    else document.body.setAttribute('tabindex', tabindex);
   });
+  const capturer = await createCapturer(page);
   try {
+    let complete = false;
     for (let index = 0; index < maxTabs; index += 1) {
       await page.keyboard.press('Tab');
       const info = await describeFocused(page);
-      if (!info) break;
-      const key = `${info.selector}|${info.name}`;
-      if (seen.has(key)) break;
-      seen.add(key);
+      if (!info) { complete = true; break; }
+      // One control can hold several Tab stops (date and time inputs, media, iframes); any other repeat is a full circle.
+      if (info.inside) continue;
+      if (info.repeat) { complete = true; break; }
       summary.tabbed += 1;
 
-      const result = await judgeFocus(page, info);
+      const result = await judgeFocus(page, info, capturer);
       if (result.obscured) {
         summary.failed += 1;
         findings.push(obscuredFinding(info, result.obscured, options, adapterName, scenarioName));
@@ -91,11 +107,15 @@ export async function runFocusIndicatorProbe(page, options, adapterName, scenari
         findings.push(indicatorFinding(info, result, 'cantTell', options, adapterName, scenarioName));
       }
     }
+    if (!complete) summary.truncated = true;
   } finally {
+    await capturer.close();
     await page.evaluate(() => {
       const sheet = window.__wcagateFocusSheet;
       if (sheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter((candidate) => candidate !== sheet);
       delete window.__wcagateFocusSheet;
+      delete window.__wcagateFocusSeen;
+      delete window.__wcagateFocused;
     }).catch(() => {});
   }
   return { findings, surfaceCount: summary.tabbed, summary };
@@ -103,10 +123,29 @@ export async function runFocusIndicatorProbe(page, options, adapterName, scenari
 
 async function describeFocused(page) {
   return page.evaluate((pad) => {
-    const element = document.activeElement;
+    let element = document.activeElement;
     if (!element || element === document.body || element === document.documentElement) return null;
+    while (element.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+    const multiStop = element.matches('iframe, object, embed, audio, video, input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"])')
+      || element.localName.includes('-');
+    const repeat = window.__wcagateFocusSeen.has(element);
+    const inside = repeat && multiStop && window.__wcagateFocused === element;
+    window.__wcagateFocusSeen.add(element);
+    window.__wcagateFocused = element;
     const style = getComputedStyle(element);
-    const rect = element.getBoundingClientRect();
+    let rect = element.getBoundingClientRect();
+    // Custom switches and radios hide the real input and draw it in its label: the indicator is on the label.
+    if (rect.width <= 1 || rect.height <= 1 || Number(style.opacity) === 0) {
+      const label = [...(element.labels ?? [])].find((candidate) => {
+        const box = candidate.getBoundingClientRect();
+        return box.width > 1 && box.height > 1 && candidate.checkVisibility();
+      });
+      if (label) {
+        const box = label.getBoundingClientRect();
+        if (box.bottom <= 0 || box.top >= innerHeight) label.scrollIntoView({ block: 'center' });
+        rect = label.getBoundingClientRect();
+      }
+    }
     const cssPath = (node) => {
       if (node.id) return `#${CSS.escape(node.id)}`;
       const own = node.localName + (node.getAttribute('name') ? `[name="${CSS.escape(node.getAttribute('name'))}"]` : '');
@@ -115,10 +154,52 @@ async function describeFocused(page) {
       const siblings = [...parent.children].filter((candidate) => candidate.localName === node.localName);
       return `${parent === document.body ? 'body' : parent.localName} > ${own}${siblings.length > 1 ? `:nth-of-type(${siblings.indexOf(node) + 1})` : ''}`;
     };
+    // The short path stays for elements it identifies (stable fingerprints); others get a full path.
+    const fullPath = (node) => {
+      const parts = [];
+      for (let cursor = node; cursor && cursor !== document.body; cursor = cursor.parentElement) {
+        if (cursor.id) {
+          parts.unshift(`#${CSS.escape(cursor.id)}`);
+          return parts.join(' > ');
+        }
+        const twins = [...(cursor.parentElement?.children ?? [])].filter((candidate) => candidate.localName === cursor.localName);
+        parts.unshift(cursor.localName + (twins.length > 1 ? `:nth-of-type(${twins.indexOf(cursor) + 1})` : ''));
+      }
+      return ['body', ...parts].join(' > ');
+    };
+    /** A fixed or sticky element on top of every sample point of the focused element (2.4.11 Focus Not Obscured). */
+    const coveredByFixed = () => {
+      const box = element.getBoundingClientRect();
+      if (box.width < 4 || box.height < 4) return null;
+      const points = [[0.5, 0.5], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]]
+        .map(([fx, fy]) => [box.left + box.width * fx, box.top + box.height * fy])
+        .filter(([x, y]) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight);
+      if (points.length < 5) return null;
+      let coverer = null;
+      for (const [x, y] of points) {
+        const top = element.getRootNode().elementFromPoint(x, y);
+        if (!top || element.contains(top) || top.contains(element)) return null;
+        let fixed = null;
+        for (let cursor = top; cursor && cursor !== document.body; cursor = cursor.parentElement) {
+          const position = getComputedStyle(cursor).position;
+          if (position === 'fixed' || position === 'sticky') { fixed = cursor; break; }
+        }
+        if (!fixed) return null;
+        coverer = coverer ?? fixed;
+      }
+      const label = coverer.id ? `#${coverer.id}` : coverer.localName + (typeof coverer.className === 'string' && coverer.className.trim() ? `.${coverer.className.trim().split(/\s+/)[0]}` : '');
+      return { selector: label };
+    };
+    const short = cssPath(element);
+    const inShadow = element.getRootNode() !== document;
+    const selector = inShadow || document.querySelector(short) === element ? short : fullPath(element);
     const visible = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth;
     const outlineWidth = Number.parseFloat(style.outlineWidth) || 0;
     return {
-      selector: cssPath(element),
+      repeat,
+      inside,
+      selector,
+      obscured: repeat ? null : coveredByFixed(),
       role: element.getAttribute('role') || element.localName,
       name: (element.getAttribute('aria-label') || element.textContent || element.getAttribute('name') || '').replace(/\s+/g, ' ').trim().slice(0, 120),
       visible,
@@ -127,26 +208,32 @@ async function describeFocused(page) {
       heuristicIndicator: (outlineWidth > 0 && style.outlineStyle !== 'none' && style.outlineColor !== 'transparent') || (style.boxShadow !== 'none' && style.boxShadow !== ''),
       rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
       viewport: { width: innerWidth, height: innerHeight },
+      scroll: { x: scrollX, y: scrollY, scale: devicePixelRatio },
+      still: !document.getAnimations().some((animation) => animation.playState === 'running'),
       pad
     };
   }, PAD);
 }
 
-async function judgeFocus(page, info) {
+async function judgeFocus(page, info, capturer) {
   const result = { verdict: 'unknown', method: 'pixel-diff' };
-  result.obscured = await coveredByFixed(page);
+  result.obscured = info.obscured;
   if (!info.visible) return { ...result, verdict: 'offscreen', reason: 'focused-element-not-in-viewport' };
 
   const clip = clipFor(info);
   if (!clip) return { ...result, verdict: 'unknown', reason: 'no-capturable-region' };
   try {
-    const focused = decodePng(await page.screenshot({ type: 'png', clip, animations: 'disabled', caret: 'hide' }));
-    await page.evaluate(() => document.activeElement && document.activeElement.blur());
-    const unfocused = decodePng(await page.screenshot({ type: 'png', clip, animations: 'disabled', caret: 'hide' }));
-    await page.evaluate((selector) => {
-      const element = document.querySelector(selector);
-      if (element) element.focus({ preventScroll: true });
-    }, info.selector);
+    const focused = await capturer.capture(clip, info);
+    const blurred = await page.evaluate(() => {
+      window.__wcagateFocused.blur();
+      return {
+        scroll: { x: scrollX, y: scrollY, scale: devicePixelRatio },
+        still: !document.getAnimations().some((animation) => animation.playState === 'running')
+      };
+    });
+    const unfocused = await capturer.capture(clip, blurred);
+    // Focus the element itself: a selector could name another one and send the walk back to it.
+    await page.evaluate(() => window.__wcagateFocused.focus({ preventScroll: true }));
     if (focused.width !== unfocused.width || focused.height !== unfocused.height) {
       return { ...result, verdict: 'unknown', reason: 'capture-size-changed' };
     }
@@ -165,34 +252,6 @@ function clipFor(info) {
   const width = Math.min(MAX_CLIP_WIDTH, right - x);
   const height = Math.min(MAX_CLIP_HEIGHT, bottom - y);
   return width >= 2 && height >= 2 ? { x, y, width, height } : null;
-}
-
-/** A fixed or sticky element on top of every sample point of the focused element (2.4.11 Focus Not Obscured). */
-async function coveredByFixed(page) {
-  return page.evaluate(() => {
-    const element = document.activeElement;
-    if (!element || element === document.body) return null;
-    const rect = element.getBoundingClientRect();
-    if (rect.width < 4 || rect.height < 4) return null;
-    const points = [[0.5, 0.5], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]]
-      .map(([fx, fy]) => [rect.left + rect.width * fx, rect.top + rect.height * fy])
-      .filter(([x, y]) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight);
-    if (points.length < 5) return null;
-    let coverer = null;
-    for (const [x, y] of points) {
-      const top = document.elementFromPoint(x, y);
-      if (!top || element.contains(top) || top.contains(element)) return null;
-      let fixed = null;
-      for (let cursor = top; cursor && cursor !== document.body; cursor = cursor.parentElement) {
-        const position = getComputedStyle(cursor).position;
-        if (position === 'fixed' || position === 'sticky') { fixed = cursor; break; }
-      }
-      if (!fixed) return null;
-      coverer = coverer ?? fixed;
-    }
-    const label = coverer.id ? `#${coverer.id}` : coverer.localName + (typeof coverer.className === 'string' && coverer.className.trim() ? `.${coverer.className.trim().split(/\s+/)[0]}` : '');
-    return { selector: label };
-  });
 }
 
 function indicatorFinding(info, result, outcome, options, adapterName, scenarioName) {

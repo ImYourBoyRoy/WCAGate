@@ -12,7 +12,8 @@ Since 2.4.0 WCAGate **resolves those incompletes itself** from rendered pixels, 
 For every `color-contrast` / `color-contrast-enhanced` incomplete node:
 
 1. Read the text's computed paint color (alpha and ancestor opacity included), font size, and weight, and the
-   rectangles its glyphs occupy.
+   rectangles its glyphs occupy. Form controls expose no glyph rectangles, so their content box is
+   used (borders, and icons in the padding, are not behind the text).
 2. Scroll the element into view and hide glyph painting only (`-webkit-text-fill-color`, `text-shadow`, decorations) through a constructed
    stylesheet, so layout and `currentColor` backgrounds do not change and page CSP cannot block it.
 3. Screenshot those rectangles and classify the real pixels behind the text against the required ratio
@@ -20,7 +21,7 @@ For every `color-contrast` / `color-contrast-enhanced` incomplete node:
 
 | Share of background pixels failing | Result |
 |---|---|
-| at most `passShare` (default 2%) | finding removed; counted in `metadata.scenarios[].contrast` with the measured ratio |
+| at most `passShare` (default 2%) | finding removed; counted in `metadata.scenarios[].contrast`; `ratio` is the lowest one the pass rests on, `toleratedShare` the share of failing pixels set aside |
 | at least `failShare` (default 50%) | `failed`, with measured worst ratio, failing share, and a suggested text color that passes against the **whole** sampled surface (omitted when none exists) |
 | in between | stays `cantTell`, `evidence.contrastResolution.reason = "mixed-background"` |
 
@@ -45,7 +46,7 @@ probes: {
 
 ## Limits (be honest in reports)
 
-- States are measured as rendered at audit time: default, not hover/focus/active. Add scenario `steps` to reach
+- States are measured as rendered at audit time: default, not hover/focus/active. Add `steps` ([States](STATES.md)) to reach
   other states, or use `colorScheme` / the matrix for dark and light.
 - Shadow DOM and iframe targets are not sampled.
 - Text over video or animated canvas is sampled from one frame (animations are disabled for the capture).

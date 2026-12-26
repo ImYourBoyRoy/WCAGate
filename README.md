@@ -101,6 +101,14 @@ Need Playwright or Svelte? `pnpm run wcagate:prepare` installs those peers in **
 
 Config is `wcagate.config.mjs`. Copy a preset with `init`, or start from [examples/](examples/). Adapter and suppression rules: [Architecture](docs/ARCHITECTURE.md).
 
+Routes are audited as they load. For what appears after interaction (form results, errors, dialogs, open `<details>`), add states:
+
+```bash
+pnpm exec wcagate run --base-url http://127.0.0.1:4321 --routes /,/contact/ --states wcag-states.json
+```
+
+`--concurrency <n>` sets how many scenarios run at once (default: up to 6). See [States](docs/STATES.md).
+
 ## Stacks
 
 | You have | Start with |
@@ -122,6 +130,7 @@ Presets, CI, and consumer wiring: [Consumers](docs/CONSUMERS.md). Native JSON co
 - [CI](docs/CI.md) — keep exit codes `0` / `1` / `2` / `3` distinct
 - [Architecture](docs/ARCHITECTURE.md) — planes, adapters, suppressions, fail-closed gate
 - [Coverage](docs/COVERAGE.md) — everything a run checks, what it does not
+- [States](docs/STATES.md) — audit forms, tools, and dialogs after interaction (`--states`)
 - [Contrast resolution](docs/CONTRAST.md) — how gradient, image, and glass `cantTell` contrast is measured from pixels
 - [Glassmorphism](docs/GLASSMORPHISM.md) — frost UI and `cantTell` contrast
 - [Skills](docs/SKILLS.md) — local agent skills only

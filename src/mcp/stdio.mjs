@@ -41,6 +41,12 @@ export function listTools() {
           config,
           baseUrl: { type: 'string' },
           routes: { type: 'string', description: 'Comma-separated routes such as /,/about' },
+          states: {
+            type: 'array',
+            items: { type: 'object' },
+            description: 'Extra page states audited after the routes: [{ name, path, steps }] (docs/STATES.md)'
+          },
+          concurrency: { type: 'integer', minimum: 1, description: 'Scenarios audited in parallel' },
           ensurePlaywright: { type: 'boolean', default: true }
         },
         additionalProperties: false
@@ -105,7 +111,7 @@ export async function callTool(name, args = {}) {
     }
     case 'run': {
       const { config } = await resolveConfig(args);
-      applyRunOverrides(config, { baseUrl: args.baseUrl, routes: args.routes });
+      applyRunOverrides(config, { baseUrl: args.baseUrl, routes: args.routes, states: args.states, concurrency: args.concurrency });
       const diagnosis = await diagnoseEnvironment({
         config,
         projectRoot: config.project.root,

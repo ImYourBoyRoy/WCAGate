@@ -12,7 +12,7 @@
  * and carries the reason in evidence.contrastResolution. Never throws for a single node; the gate stays fail-closed.
  */
 
-import { decodePng } from './png.mjs';
+import { createCapturer } from '../adapters/capture.mjs';
 import {
   classifyContrast,
   histogramFromRgba,
@@ -73,6 +73,7 @@ export async function resolveContrastFindings({ page, findings, options = {} }) 
 
   const scrollOrigin = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY })).catch(() => null);
   const sheet = await installGlyphHider(page);
+  const capturer = await createCapturer(page);
   try {
     for (let item = 0; item < work.length; item += 1) {
       const { finding, index } = work[item];
@@ -86,15 +87,16 @@ export async function resolveContrastFindings({ page, findings, options = {} }) 
       }
       const need = requiredRatio({ sizePx: target.fontSize, weight: target.fontWeight, level });
       try {
-        const histogram = await sampleBackground(page, singleSelector(finding.target?.selectorOrNode));
+        const histogram = await sampleBackground(page, singleSelector(finding.target?.selectorOrNode), capturer);
         const foreground = [target.color[0], target.color[1], target.color[2], target.color[3] * target.opacity];
         const decision = classifyContrast(histogram, foreground, need, options);
         if (decision.outcome === 'passed') {
           summary.passed += 1;
           passes.push({
             selector: finding.target.selectorOrNode,
-            ratio: decision.worst.ratio,
+            ratio: decision.ratio,
             need,
+            ...(decision.failingShare > 0 ? { toleratedShare: decision.failingShare } : {}),
             text: target.text
           });
           output[index] = null;
@@ -111,8 +113,9 @@ export async function resolveContrastFindings({ page, findings, options = {} }) 
       }
     }
   } finally {
+    await capturer.close();
     await removeGlyphHider(page, sheet);
-    if (scrollOrigin) await page.evaluate(({ x, y }) => window.scrollTo(x, y), scrollOrigin).catch(() => {});
+    if (scrollOrigin) await page.evaluate(({ x, y }) => window.scrollTo({ left: x, top: y, behavior: 'instant' }), scrollOrigin).catch(() => {});
   }
   return { findings: output.filter(Boolean), summary, passes };
 }
@@ -194,7 +197,7 @@ async function measureTargets(page, selectors) {
  * Scrolls the element into view, measures the rectangles its glyphs occupy in viewport coordinates, and screenshots
  * those rectangles. Viewport clips (not full-page) keep fixed, sticky, and scroll-container content correct.
  */
-async function sampleBackground(page, selector) {
+async function sampleBackground(page, selector, capturer) {
   const geometry = await page.evaluate((query) => {
     const element = document.querySelector(query);
     if (!element) return { skip: 'element-not-found' };
@@ -212,9 +215,27 @@ async function sampleBackground(page, selector) {
     }
     if (rects.length === 0 && (element.matches('input,textarea,select') || element instanceof SVGElement)) {
       const rect = element.getBoundingClientRect();
-      if (rect.width >= 1 && rect.height >= 1) rects.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
+      let box = { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+      if (!(element instanceof SVGElement)) {
+        // Control text has no DOM geometry, but it is painted in the content box; borders and padding hold icons.
+        const style = getComputedStyle(element);
+        const edge = (side) => (Number.parseFloat(style[`padding${side}`]) || 0) + (Number.parseFloat(style[`border${side}Width`]) || 0);
+        const content = {
+          x: rect.left + edge('Left'),
+          y: rect.top + edge('Top'),
+          width: rect.width - edge('Left') - edge('Right'),
+          height: rect.height - edge('Top') - edge('Bottom')
+        };
+        if (content.width >= 1 && content.height >= 1) box = content;
+      }
+      if (box.width >= 1 && box.height >= 1) rects.push(box);
     }
-    return { rects, viewport: { width: window.innerWidth, height: window.innerHeight } };
+    return {
+      rects,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      scroll: { x: window.scrollX, y: window.scrollY, scale: window.devicePixelRatio },
+      still: !document.getAnimations().some((animation) => animation.playState === 'running')
+    };
   }, selector);
   if (geometry.skip) throw new Error(geometry.skip);
   if (geometry.rects.length === 0) throw new Error('no-text-geometry');
@@ -227,8 +248,8 @@ async function sampleBackground(page, selector) {
     const width = Math.min(MAX_CLIP_WIDTH, Math.ceil(Math.min(rect.x + rect.width, viewWidth) - x));
     const height = Math.min(MAX_CLIP_HEIGHT, Math.ceil(Math.min(rect.y + rect.height, viewHeight) - y));
     if (width < 1 || height < 1) continue;
-    const buffer = await page.screenshot({ type: 'png', clip: { x, y, width, height }, animations: 'disabled', caret: 'hide' });
-    mergeHistogram(combined, histogramFromRgba(decodePng(buffer).rgba));
+    const image = await capturer.capture({ x, y, width, height }, geometry);
+    mergeHistogram(combined, histogramFromRgba(image.rgba));
   }
   if (combined.total === 0) throw new Error('text-outside-viewport');
   return combined;

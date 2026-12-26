@@ -10,7 +10,7 @@ export {
   PACKAGE_NAME,
   TOOLKIT_VERSION
 } from './core/constants.mjs';
-export { findConfig, loadConfig, normalizeConfig, validateConfig, writeStarterFiles } from './core/config.mjs';
+export { findConfig, loadConfig, normalizeConfig, validateConfig, validateStates, writeStarterFiles } from './core/config.mjs';
 export { evaluateGate } from './core/gate.mjs';
 export {
   annotateScope,
@@ -31,7 +31,7 @@ export { getBuiltinRules, findBuiltinRule } from './core/rules.mjs';
 export { runAccessibility } from './core/runner.mjs';
 export { applySuppressions, validateSuppression } from './core/suppressions.mjs';
 export { startDashboardServer, startResultsServer, formatDashboardOpenLine, formatResultsOpenLine, shouldServeDashboard, shouldServeResults } from './core/serve.mjs';
-export { applyRunOverrides, configUsesPlaywright, firstBaseUrl } from './core/run-overrides.mjs';
+export { applyRunOverrides, configUsesPlaywright, firstBaseUrl, readStatesFile } from './core/run-overrides.mjs';
 export { applyBaseline, baselineKey, compareWithPrevious, createBaseline, readBaseline, readPreviousRun, writeBaseline } from './core/baseline.mjs';
 export { agentSummary, groupDetail } from './reporters/agent.mjs';
 export { groupFindings } from './core/grouping.mjs';

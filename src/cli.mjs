@@ -10,7 +10,7 @@ import path from 'node:path';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EXIT_CODES, TOOLKIT_NAME, TOOLKIT_VERSION } from './core/constants.mjs';
-import { applyRunOverrides, configUsesPlaywright, firstBaseUrl } from './core/run-overrides.mjs';
+import { applyRunOverrides, configUsesPlaywright, firstBaseUrl, readStatesFile } from './core/run-overrides.mjs';
 import { createBaseline, readBaseline, readPreviousRun, writeBaseline } from './core/baseline.mjs';
 import { agentSummary, groupDetail, renderAgentReport } from './reporters/agent.mjs';
 import { routesFromSitemap } from './core/sitemap.mjs';
@@ -33,8 +33,8 @@ import { linkSkillsIntoProject } from './core/skills-link.mjs';
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export async function main(argv = process.argv.slice(2), io = defaultIo()) {
-  const parsed = parseArguments(argv);
   try {
+    const parsed = parseArguments(argv);
     switch (parsed.command) {
       case 'run':
         return await runCommand(parsed, io);
@@ -105,7 +105,9 @@ async function runCommand(parsed, io) {
     baseUrl: parsed.options['base-url'],
     routes,
     colorSchemes: parsed.options['color-schemes'],
-    viewports: parsed.options.viewports
+    viewports: parsed.options.viewports,
+    states: parsed.options.states === undefined ? undefined : await readStatesFile(path.resolve(cwd, parsed.options.states)),
+    concurrency: parsed.options.concurrency
   });
   const baselineFile = parsed.options.baseline ? path.resolve(cwd, parsed.options.baseline) : null;
   const baseline = baselineFile ? { file: parsed.options.baseline, document: await readBaseline(baselineFile) } : undefined;
@@ -321,7 +323,7 @@ function parseArguments(argv) {
   const command = argv[0] ?? 'help';
   const options = { color: undefined };
   const positionals = [];
-  const valueFlags = new Set(['config', 'cwd', 'port', 'preset', 'profile', 'project', 'base-url', 'routes', 'baseline', 'write-baseline', 'max-routes', 'color-schemes', 'viewports', 'file', 'group', 'max-groups', 'max-elements']);
+  const valueFlags = new Set(['config', 'cwd', 'port', 'preset', 'profile', 'project', 'base-url', 'routes', 'states', 'concurrency', 'baseline', 'write-baseline', 'max-routes', 'color-schemes', 'viewports', 'file', 'group', 'max-groups', 'max-elements']);
   const booleanFlags = new Set([
     'quiet', 'force', 'serve', 'no-serve', 'open', 'ensure-playwright', 'skip-playwright-install', 'no-color', 'color', 'json'
   ]);
@@ -379,7 +381,7 @@ function helpText() {
 
 Usage:
   wcagate init [directory] [--force] [--preset ${INIT_PRESETS.join('|')}] [--profile wcag22-a|wcag22-aa|wcag22-aaa]
-  wcagate run [--config file] [--cwd directory] [--quiet] [--no-color] [--serve] [--no-serve] [--open] [--port 4179] [--base-url url] [--routes /,/about | --sitemap [url|file] [--max-routes 50]] [--color-schemes light,dark] [--viewports mobile,desktop] [--baseline file] [--write-baseline file] [--verbose] [--no-compare] [--ensure-playwright] [--skip-playwright-install]
+  wcagate run [--config file] [--cwd directory] [--quiet] [--no-color] [--serve] [--no-serve] [--open] [--port 4179] [--base-url url] [--routes /,/about | --sitemap [url|file] [--max-routes 50]] [--states states.json] [--concurrency n] [--color-schemes light,dark] [--viewports mobile,desktop] [--baseline file] [--write-baseline file] [--verbose] [--no-compare] [--ensure-playwright] [--skip-playwright-install]
   wcagate serve [--cwd directory] [--config file] [--port 4179] [--open]
   wcagate report [--cwd directory] [--file latest.json] [--group g3] [--json] [--max-groups 12] [--max-elements 5]
   wcagate doctor [--cwd directory] [--config file] [--json]
@@ -390,6 +392,12 @@ Usage:
   wcagate core-path
   wcagate skills link --project <path>
   wcagate version
+
+States:
+  --states file.json audits pages after interaction: [{ "name", "path", "steps": [...] }] or { "states": [...] }.
+  They run after the selected routes. --routes/--sitemap also keep configured scenarios that have steps or setup.
+  Step actions: click, fill, press, check, uncheck, selectOption, openDetails, waitFor, expectVisible, waitForURL,
+  waitForTimeout, setViewport. See docs/STATES.md.
 
 MCP:
   wcagate-mcp   stdio MCP for coding agents (doctor, run, validate_config)

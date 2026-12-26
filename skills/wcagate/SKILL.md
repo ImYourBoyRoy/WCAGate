@@ -31,6 +31,8 @@ Consumer `package.json` should depend on `github:imyourboyroy/WCAGate` and defin
 
 - `--color-schemes light,dark` and `--viewports mobile,tablet,desktop` run every route in each combination (or `matrix` in config).
 - `--sitemap [url|file] [--max-routes 50]` audits the routes a site lists instead of a hand-kept list.
+- `--states file.json` (2.5+) audits pages after interaction. Routes alone check forms and tools only in their blank state, so for every such page add states: `[{ "name": "qr result", "path": "/tools/qr/", "steps": [{ "action": "fill", "selector": "#url", "value": "x" }, { "action": "click", "selector": "#go" }, { "action": "expectVisible", "selector": "#result" }] }]`; `{ "action": "openDetails" }` opens all `<details>`. `--routes`/`--sitemap` keep configured scenarios with steps on those routes. See `docs/STATES.md`.
+- `--concurrency <n>` runs more (or fewer) scenarios at once; lower it when memory is short.
 - `reflow` (1.4.10) and `textSpacing` (1.4.12) probes are on in the AA presets.
 - Adopting the gate on a legacy project: `--write-baseline wcag-audit/baseline.json` once, then `--baseline wcag-audit/baseline.json` so only NEW findings block. Never baseline to hide execution errors (they cannot be baselined).
 

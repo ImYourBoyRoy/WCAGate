@@ -183,7 +183,9 @@ export type PlaywrightStep =
   | { action: 'waitFor' | 'expectVisible'; selector: string; state?: string; options?: Record<string, unknown> }
   | { action: 'waitForURL'; url: string | RegExp; options?: Record<string, unknown> }
   | { action: 'waitForTimeout'; milliseconds: number }
-  | { action: 'setViewport'; width: number; height: number };
+  | { action: 'setViewport'; width: number; height: number }
+  /** Opens every matching `<details>` (default: all on the page), nested ones included. */
+  | { action: 'openDetails'; selector?: string; options?: { timeout?: number } };
 
 export interface TargetSizeProbeConfig {
   enabled: boolean;
@@ -274,6 +276,9 @@ export interface PlaywrightScenarioConfig {
   settle?: false | SettleConfig;
 }
 
+/** An extra audited state of a page. Same shape and rules as a configured scenario; names must be unique. */
+export type PlaywrightState = PlaywrightScenarioConfig;
+
 export interface ManagedWebServerConfig {
   command: string;
   args?: string[];
@@ -305,7 +310,7 @@ export interface PlaywrightAxeAdapterConfig extends AdapterBase {
   screenshotOnFinding?: boolean;
   /** Expand every scenario across color schemes and viewports. */
   matrix?: ScenarioMatrixConfig;
-  /** Scenarios audited in parallel (default: min(4, CPUs - 1)). Use 1 to run them one at a time. */
+  /** Scenarios audited in parallel (default: min(6, CPUs - 1)). Use 1 to run them one at a time. */
   concurrency?: number;
   /** Wait for load, fonts, a scroll pass, and finite animations before auditing (default on). `false` disables. */
   settle?: false | SettleConfig;
@@ -516,7 +521,11 @@ export function formatResultsOpenLine(url: string): string;
 export function formatDashboardOpenLine(url: string): string;
 export function shouldServeResults(options?: { serve?: boolean; noServe?: boolean; env?: Record<string, string | undefined> }): boolean;
 export function shouldServeDashboard(options?: { serve?: boolean; noServe?: boolean; env?: Record<string, string | undefined> }): boolean;
-export function applyRunOverrides(config: NormalizedToolkitConfig, overlays?: { baseUrl?: string; routes?: string | string[]; colorSchemes?: string | string[]; viewports?: string | string[] }): NormalizedToolkitConfig;
+export function applyRunOverrides(config: NormalizedToolkitConfig, overlays?: { baseUrl?: string; routes?: string | string[]; colorSchemes?: string | string[]; viewports?: string | string[]; states?: PlaywrightState[]; concurrency?: number | string }): NormalizedToolkitConfig;
+/** Problems in a states list, using the rules of config scenarios; [] when valid. */
+export function validateStates(states: unknown): string[];
+/** Reads a --states JSON file (an array, or an object with `states`). Contents are validated by applyRunOverrides. */
+export function readStatesFile(file: string): Promise<PlaywrightState[]>;
 export function firstBaseUrl(config: { adapters?: Array<{ type: string; baseURL?: string }> }): string | null;
 export function createBaseline(run: AccessibilityRun, now?: Date): BaselineDocument;
 export function readPreviousRun(file: string): Promise<AccessibilityRun | null>;

@@ -119,7 +119,6 @@ test('Playwright adapter maps axe violations, incomplete checks, and runtime pro
       if (source.includes('document.querySelectorAll')) {
         return [{ selector: '#small', width: 20, height: 20, belowMinimum: true, text: 'Small' }];
       }
-      if (source.includes('elementFromPoint')) return null;
       if (source.includes('cssPath') && source.includes('activeElement')) {
         focusCalls += 1;
         return focusCalls === 1

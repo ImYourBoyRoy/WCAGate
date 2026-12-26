@@ -14,19 +14,21 @@ import { runFocusIndicatorProbe } from './focus-probe.mjs';
 import { settlePage } from './settle.mjs';
 
 function defaultConcurrency() {
-  return Math.min(4, Math.max(1, (os.availableParallelism?.() ?? 2) - 1));
+  return Math.min(6, Math.max(1, (os.availableParallelism?.() ?? 2) - 1));
 }
 
 /** Site-level checks that need more than one page: duplicate titles across distinct routes (WCAG 2.4.2). */
 function crossRouteFindings(scenarioMetadata, adapterName) {
+  // Keyed by page address, not scenario name: several states or variants of one page legitimately share its title.
   const byTitle = new Map();
   const seenPaths = new Set();
   for (const meta of scenarioMetadata) {
     const page = meta.page;
     if (!page || !page.title || meta.httpStatus >= 400) continue;
     const base = meta.name.replace(/\s\[[^\]]*\]$/, '');
-    if (seenPaths.has(base)) continue;
-    seenPaths.add(base);
+    const key = pageAddress(meta);
+    if (seenPaths.has(key)) continue;
+    seenPaths.add(key);
     const list = byTitle.get(page.title) ?? [];
     list.push({ scenario: base, path: page.path });
     byTitle.set(page.title, list);
@@ -51,6 +53,11 @@ function crossRouteFindings(scenarioMetadata, adapterName) {
     });
   }
   return findings;
+}
+
+function pageAddress(meta) {
+  const pathname = String(meta.page.path ?? '/').replace(/\/+$/, '') || '/';
+  return URL.canParse(meta.url) ? `${new URL(meta.url).origin}${pathname}` : pathname;
 }
 
 export async function runPlaywrightAxeAdapter(config, context) {
@@ -158,7 +165,14 @@ async function runScenario({ scenario, config, baseURL = config.baseURL, context
       };
     }
     if (typeof scenario.setup === 'function') await scenario.setup(page, context);
-    for (const step of scenario.steps ?? []) await executeStep(page, step);
+    for (const [index, step] of (scenario.steps ?? []).entries()) {
+      try {
+        await executeStep(page, step);
+      } catch (error) {
+        const label = typeof step === 'function' ? 'function' : [step?.action, step?.selector].filter(Boolean).join(' ');
+        throw new AdapterError(`step ${index + 1} (${label}): ${error.message}`, undefined, error);
+      }
+    }
     const settle = await settlePage(page, scenario.settle ?? config.settle);
 
     let builder = new AxeBuilder({ page });
@@ -495,8 +509,43 @@ async function executeStep(page, step) {
     case 'setViewport':
       await page.setViewportSize({ width: positiveInteger(step.width, 1, 'setViewport.width'), height: positiveInteger(step.height, 1, 'setViewport.height') });
       break;
+    case 'openDetails':
+      await openDetails(page, step);
+      break;
     default:
       throw new AdapterError(`Unsupported Playwright step action: ${step.action}`);
+  }
+}
+
+/** Opens every matching <details> and the ones nested inside it; without a selector, every one on the page. */
+async function openDetails(page, step) {
+  const selector = step.selector ?? 'details';
+  const locator = page.locator(selector);
+  if (step.selector) {
+    await locator.first().waitFor({ state: 'attached', timeout: 5000, ...step.options })
+      .catch((error) => { throw new AdapterError(`openDetails: "${selector}" matches nothing`, undefined, error); });
+  } else {
+    await page.waitForLoadState('load', { timeout: 10_000, ...step.options }).catch(() => {});
+  }
+  const result = await locator.evaluateAll(async (elements) => {
+    const targets = new Set();
+    for (const element of elements) {
+      if (element.localName !== 'details') continue;
+      targets.add(element);
+      for (const nested of element.querySelectorAll('details')) targets.add(nested);
+    }
+    for (const element of targets) {
+      // <details name> groups close each other; every panel must stay open to be audited.
+      element.removeAttribute('name');
+      element.open = true;
+    }
+    // Toggle events are asynchronous, and a page script may close panels in response.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return { found: targets.size, closed: [...targets].filter((element) => !element.open).length };
+  });
+  if (step.selector && result.found === 0) throw new AdapterError(`openDetails: "${selector}" matches no <details> element`);
+  if (result.closed > 0) {
+    throw new AdapterError(`openDetails: the page closed ${result.closed} of ${result.found} <details> again; open them in separate states`);
   }
 }
 

@@ -24,6 +24,8 @@ This package is **one Node evidence engine**. Coding models use the CLI or MCP. 
 
 MCP `run` returns a compact list of blocking and unresolved findings. **Tell the user that list.** Fix `file:line` next. Do not invent a WCAG percentage.
 
+`run` takes `baseUrl`, `routes`, `states` (page states after interaction, see [States](STATES.md)), and `concurrency`.
+
 ## Cursor MCP config
 
 ```json

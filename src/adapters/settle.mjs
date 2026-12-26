@@ -8,7 +8,8 @@
  *
  * Steps, each bounded by `timeoutMs`: window load, web fonts, a top-to-bottom scroll pass (triggers
  * IntersectionObserver reveals and lazy content), then every finite CSS animation/transition finishing. Infinite
- * animations (spinners, marquees) are ignored. Never throws: an unsettled page is audited as it is.
+ * animations (spinners, marquees) and scroll-driven ones (they follow the scroll position and never finish on their
+ * own, so waiting for them always used up the whole budget) are ignored. Never throws: an unsettled page is audited as it is.
  */
 
 export async function settlePage(page, options = {}) {
@@ -28,17 +29,19 @@ export async function settlePage(page, options = {}) {
         // fonts API unavailable
       }
 
+      // Instant: with `scroll-behavior: smooth` a plain scrollTo is still travelling when the audit starts.
+      const jump = (x, y) => window.scrollTo({ left: x, top: y, behavior: 'instant' });
       let steps = 0;
       const origin = { x: window.scrollX, y: window.scrollY };
       if (doScroll) {
         const total = Math.min(document.documentElement.scrollHeight, 40_000);
         const step = Math.max(200, Math.floor(window.innerHeight * 0.8));
         for (let y = 0; y < total && steps < 60 && left() > 0; y += step) {
-          window.scrollTo(0, y);
+          jump(0, y);
           steps += 1;
           await sleep(60);
         }
-        window.scrollTo(origin.x, origin.y);
+        jump(origin.x, origin.y);
         await sleep(60);
       }
 
@@ -46,6 +49,7 @@ export async function settlePage(page, options = {}) {
       for (let pass = 0; pass < 4 && left() > 0; pass += 1) {
         const running = document.getAnimations().filter((animation) => {
           if (animation.playState !== 'running') return false;
+          if (animation.timeline && !(animation.timeline instanceof DocumentTimeline)) return false;
           const iterations = animation.effect?.getComputedTiming?.().iterations;
           return iterations !== Infinity;
         });
@@ -53,7 +57,8 @@ export async function settlePage(page, options = {}) {
         if (running.length === 0) break;
         await Promise.race([Promise.all(running.map((animation) => animation.finished.catch(() => {}))), sleep(left())]);
       }
-      await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+      // Two frames: scroll-driven animations take the restored position on the next one.
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       return { scrollSteps: steps, pendingAnimations: pending };
     }, { budget: timeoutMs, doScroll: scroll });
     return { settled: report.pendingAnimations === 0, ...report, durationMs: Date.now() - started };

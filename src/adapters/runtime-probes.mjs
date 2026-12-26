@@ -47,9 +47,10 @@ export async function runReflowProbe(page, options, adapterName, scenarioName) {
       const scrollWidth = scrollRoot.scrollWidth;
       const clientWidth = scrollRoot.clientWidth;
       const before = window.scrollX;
-      window.scrollTo(scrollWidth, window.scrollY);
+      // Instant: under `scroll-behavior: smooth` the position read below would still be 0 and hide the overflow.
+      window.scrollTo({ left: scrollWidth, top: window.scrollY, behavior: 'instant' });
       const scrollable = window.scrollX > 0;
-      window.scrollTo(before, window.scrollY);
+      window.scrollTo({ left: before, top: window.scrollY, behavior: 'instant' });
 
       const contained = (element) => {
         for (let cursor = element.parentElement; cursor && cursor !== document.body && cursor !== document.documentElement; cursor = cursor.parentElement) {

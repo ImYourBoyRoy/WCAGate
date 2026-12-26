@@ -182,6 +182,32 @@ test('real browser: gradient incompletes become failed or pass instead of cantTe
   assert.ok(result.metadata.scenarios[0].contrast.examined >= 1);
 });
 
+test('a pass reports the ratio it rests on, not a stray pixel inside the tolerance', () => {
+  const histogram = { colors: new Map([[0xffffff, 9900], [0x0f0f0f, 100]]), total: 10000, shift: 0 };
+  const decision = classifyContrast(histogram, [17, 17, 24, 1], 4.5);
+  assert.equal(decision.outcome, 'passed');
+  assert.equal(decision.ratio, 18.8);
+  assert.ok(decision.worst.ratio < 1.1, 'the outlier stays visible in worst');
+  assert.equal(decision.failingShare, 0.01);
+});
+
+test('real browser: a select is measured where its text is, not on its arrow', async (t) => {
+  const modules = await browserModules();
+  if (!modules) return t.skip('Playwright, @axe-core/playwright, and Chromium are not installed here');
+  const arrow = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect width='10' height='10' fill='%230f0f0f'/%3E%3C/svg%3E\")";
+  const html = `<!doctype html><html lang="en"><head><title>Select</title><style>
+  select{appearance:none;width:300px;height:50px;padding:10px 80px 10px 10px;border:1px solid #ddd;font:16px sans-serif;background:#fff ${arrow} no-repeat right 10px center/8px}
+  #dark,#wide{color:#111118}#pale{color:#bbb}#wide{background-size:60px}
+  </style></head><body><main><h1>Select</h1>
+  ${['dark', 'wide', 'pale'].map((id) => `<label for="${id}">${id}</label><select id="${id}"><option>One</option><option>Two</option></select>`).join('')}
+  </main></body></html>`;
+  const result = await runPlaywrightAxeAdapter({ scenarios: [{ name: 'select', url: `data:text/html;charset=utf-8,${encodeURIComponent(html)}` }] }, adapterContext(modules));
+  const passes = result.metadata.scenarios[0].contrast.resolvedPasses;
+  assert.deepEqual(passes.map(({ selector, ratio, toleratedShare }) => [String(selector), ratio, toleratedShare]), [['#dark', 18.8, undefined], ['#wide', 18.8, undefined]]);
+  const contrast = result.findings.filter((finding) => finding.ruleId === 'axe/color-contrast');
+  assert.deepEqual(contrast.map((finding) => [String(finding.target.selectorOrNode), finding.outcome]), [['#pale', 'failed']]);
+});
+
 test('real browser: reflow and text-spacing probes find real defects and restore the page', async (t) => {
   const modules = await browserModules();
   if (!modules) return t.skip('Playwright, @axe-core/playwright, and Chromium are not installed here');
